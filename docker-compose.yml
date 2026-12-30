@@ -1,0 +1,23 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pcforge-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pcforge
+      POSTGRES_PASSWORD: pcforge_secret
+      POSTGRES_DB: pcforge_is40
+    ports:
+      - "5432:5432"
+    volumes:
+      - pcforge_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pcforge -d pcforge_is40"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pcforge_pgdata:

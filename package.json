@@ -1,0 +1,24 @@
+{
+  "name": "smart-pc-ecommerce-is40",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Đề tài 40 (IS): Hệ thống TMĐT linh kiện máy tính tích hợp Smart PC Builder & AI tư vấn cấu hình",
+  "workspaces": [
+    "packages/shared",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "build:shared": "npm --workspace=@pcforge/shared run build",
+    "db:generate": "npm --workspace=@pcforge/api run db:generate",
+    "db:push": "npm --workspace=@pcforge/api run db:push",
+    "db:seed": "npm --workspace=@pcforge/api run db:seed",
+    "dev:api": "npm --workspace=@pcforge/api run dev",
+    "dev:web": "npm --workspace=@pcforge/web run dev",
+    "build": "npm run build:shared && npm --workspace=@pcforge/api run build && npm --workspace=@pcforge/web run build",
+    "test": "npm run build:shared && npm --workspace=@pcforge/api run test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,399 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  WAREHOUSE_TECH
+  SUPPORT_SALES
+  ADMIN
+}
+
+enum ComponentCategory {
+  CPU
+  MAINBOARD
+  RAM
+  GPU
+  PSU
+  CASE
+  STORAGE
+  COOLER
+}
+
+enum SerialStatus {
+  IN_STOCK
+  RESERVED
+  SOLD
+  WARRANTY_RMA
+  DEFECTIVE
+}
+
+enum StockMovementType {
+  INBOUND
+  RESERVE
+  OUTBOUND_SALE
+  RELEASE_CANCEL
+  RMA_IN
+  RMA_RETURN_TO_CUSTOMER
+}
+
+enum OrderStatus {
+  PENDING_APPROVAL
+  PACKING
+  SHIPPING
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  COD
+  VNPAY
+  PAYOS
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum WarrantyStatus {
+  ACTIVE
+  EXPIRED
+  UNDER_RMA
+  VOIDED
+}
+
+enum TicketCategory {
+  TECHNICAL
+  WARRANTY_RMA
+  ORDER_ISSUE
+  COMPLAINT
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum TicketStatus {
+  NEW
+  IN_PROGRESS
+  CLOSED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String
+  phone        String?
+  address      String?
+  role         UserRole @default(CUSTOMER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  refreshTokens    RefreshToken[]
+  cart             Cart?
+  orders           Order[]          @relation("CustomerOrders")
+  approvedOrders   Order[]          @relation("ApprovedByStaff")
+  packedOrders     Order[]          @relation("PackedByStaff")
+  importedSerials  InventoryItem[]  @relation("ImportedByStaff")
+  stockMovements   StockMovement[]
+  warranties       WarrantyRecord[]
+  customerTickets  SupportTicket[]  @relation("CustomerTickets")
+  assignedTickets  SupportTicket[]  @relation("AssignedStaffTickets")
+  ticketMessages   TicketMessage[]
+
+  @@index([role])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model Category {
+  id          String            @id @default(cuid())
+  code        ComponentCategory @unique
+  name        String
+  slug        String            @unique
+  description String?
+  sortOrder   Int               @default(0)
+  createdAt   DateTime          @default(now())
+
+  products Product[]
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  categoryId  String
+  category    Category @relation(fields: [categoryId], references: [id])
+  name        String
+  slug        String   @unique
+  brand       String
+  shortDesc   String
+  description String
+  imageUrl    String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  variants ProductVariant[]
+
+  @@index([categoryId])
+  @@index([brand])
+}
+
+/// ProductVariant (SKU): Tách biệt từng cấu hình biến thể (dung lượng, bus, màu sắc...)
+model ProductVariant {
+  id             String   @id @default(cuid())
+  productId      String
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku            String   @unique
+  variantName    String
+  price          Int
+  compareAtPrice Int?
+  warrantyMonths Int      @default(36)
+  /// Cột JSON có cấu trúc chuẩn theo từng loại linh kiện để Smart PC Builder đọc tức thì
+  specsJson      Json
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  /// Bảng thuộc tính chuẩn hóa mức vật lý (phục vụ lọc, báo cáo IS và đánh chỉ mục)
+  specAttributes VariantSpecification[]
+  inventoryItems InventoryItem[]
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+
+  @@index([productId])
+  @@index([price])
+}
+
+/// Bảng thông số kỹ thuật chuẩn hóa (Normalized Technical Specifications)
+model VariantSpecification {
+  id           String         @id @default(cuid())
+  variantId    String
+  variant      ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  specKey      String
+  specLabel    String
+  specValue    String
+  numericValue Float?
+  unit         String?
+
+  @@unique([variantId, specKey])
+  @@index([specKey, specValue])
+}
+
+/// InventoryItem (Serial Number): Quản lý từng đơn vị hàng hóa vật lý trong kho
+model InventoryItem {
+  id              String       @id @default(cuid())
+  variantId       String
+  variant         ProductVariant @relation(fields: [variantId], references: [id])
+  serialNumber    String       @unique
+  batchCode       String
+  costPrice       Int
+  status          SerialStatus @default(IN_STOCK)
+  importedById    String?
+  importedBy      User?        @relation("ImportedByStaff", fields: [importedById], references: [id])
+  importedAt      DateTime     @default(now())
+  soldOrderItemId String?
+  soldOrderItem   OrderItem?   @relation(fields: [soldOrderItemId], references: [id])
+  notes           String?
+  updatedAt       DateTime     @updatedAt
+
+  movements      StockMovement[]
+  warrantyRecord WarrantyRecord?
+
+  @@index([variantId, status])
+  @@index([soldOrderItemId])
+}
+
+model StockMovement {
+  id              String            @id @default(cuid())
+  inventoryItemId String
+  inventoryItem   InventoryItem     @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  type            StockMovementType
+  referenceCode   String
+  performedById   String?
+  performedBy     User?             @relation(fields: [performedById], references: [id])
+  note            String?
+  createdAt       DateTime          @default(now())
+
+  @@index([inventoryItemId])
+  @@index([referenceCode])
+}
+
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String     @unique
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  updatedAt DateTime   @updatedAt
+  items     CartItem[]
+}
+
+model CartItem {
+  id              String         @id @default(cuid())
+  cartId          String
+  cart            Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variantId       String
+  variant         ProductVariant @relation(fields: [variantId], references: [id])
+  quantity        Int            @default(1)
+  sourceBuildName String?
+  createdAt       DateTime       @default(now())
+
+  @@unique([cartId, variantId])
+}
+
+model Order {
+  id              String        @id @default(cuid())
+  orderCode       String        @unique
+  userId          String
+  user            User          @relation("CustomerOrders", fields: [userId], references: [id])
+  recipientName   String
+  recipientPhone  String
+  shippingAddress String
+  note            String?
+  subtotalAmount  Int
+  shippingFee     Int           @default(0)
+  totalAmount     Int
+  paymentMethod   PaymentMethod @default(COD)
+  paymentStatus   PaymentStatus @default(UNPAID)
+  status          OrderStatus   @default(PENDING_APPROVAL)
+  approvedById    String?
+  approvedBy      User?         @relation("ApprovedByStaff", fields: [approvedById], references: [id])
+  packedById      String?
+  packedBy        User?         @relation("PackedByStaff", fields: [packedById], references: [id])
+  completedAt     DateTime?
+  cancelledReason String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  items               OrderItem[]
+  paymentTransactions PaymentTransaction[]
+  warranties          WarrantyRecord[]
+  tickets             SupportTicket[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([paymentStatus])
+}
+
+model OrderItem {
+  id                     String          @id @default(cuid())
+  orderId                String
+  order                  Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variantId              String
+  variant                ProductVariant  @relation(fields: [variantId], references: [id])
+  skuSnapshot            String
+  productNameSnapshot    String
+  unitPrice              Int
+  quantity               Int
+  warrantyMonthsSnapshot Int
+  assignedSerials        InventoryItem[]
+
+  @@index([orderId])
+}
+
+model PaymentTransaction {
+  id                String        @id @default(cuid())
+  orderId           String
+  order             Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  provider          PaymentMethod
+  transactionRef    String        @unique
+  gatewayTransId    String?
+  amount            Int
+  status            String        @default("PENDING")
+  payUrl            String?
+  signatureVerified Boolean       @default(false)
+  rawCallbackJson   Json?
+  paidAt            DateTime?
+  createdAt         DateTime      @default(now())
+
+  @@index([orderId])
+}
+
+/// E-Warranty: Tự động kích hoạt theo từng Serial Number khi đơn hàng chuyển sang COMPLETED
+model WarrantyRecord {
+  id                   String         @id @default(cuid())
+  warrantyCode         String         @unique
+  inventoryItemId      String         @unique
+  inventoryItem        InventoryItem  @relation(fields: [inventoryItemId], references: [id])
+  orderId              String
+  order                Order          @relation(fields: [orderId], references: [id])
+  customerId           String
+  customer             User           @relation(fields: [customerId], references: [id])
+  serialNumberSnapshot String
+  skuSnapshot          String
+  productNameSnapshot  String
+  warrantyMonths       Int
+  activatedAt          DateTime       @default(now())
+  expiresAt            DateTime
+  status               WarrantyStatus @default(ACTIVE)
+  claimCount           Int            @default(0)
+  notes                String?
+
+  tickets SupportTicket[]
+
+  @@index([serialNumberSnapshot])
+  @@index([orderId])
+  @@index([customerId])
+}
+
+/// Hệ thống Ticket hỗ trợ kỹ thuật, khiếu nại & bảo hành RMA
+model SupportTicket {
+  id               String          @id @default(cuid())
+  ticketCode       String          @unique
+  customerId       String
+  customer         User            @relation("CustomerTickets", fields: [customerId], references: [id])
+  assignedStaffId  String?
+  assignedStaff    User?           @relation("AssignedStaffTickets", fields: [assignedStaffId], references: [id])
+  category         TicketCategory  @default(TECHNICAL)
+  priority         TicketPriority  @default(MEDIUM)
+  subject          String
+  orderId          String?
+  order            Order?          @relation(fields: [orderId], references: [id])
+  serialNumber     String?
+  warrantyRecordId String?
+  warrantyRecord   WarrantyRecord? @relation(fields: [warrantyRecordId], references: [id])
+  status           TicketStatus    @default(NEW)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  closedAt         DateTime?
+
+  messages TicketMessage[]
+
+  @@index([customerId])
+  @@index([status])
+  @@index([serialNumber])
+}
+
+model TicketMessage {
+  id           String        @id @default(cuid())
+  ticketId     String
+  ticket       SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderId     String
+  sender       User          @relation(fields: [senderId], references: [id])
+  message      String
+  isStaffReply Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+
+  @@index([ticketId])
+}
